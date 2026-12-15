@@ -16,15 +16,32 @@ gmLdaData2id(idData, data, average = TRUE)
 \value{
 list of id data
 \itemize{
-  \item id - data frame with 2 columns: group and probability.
-  \item P - data frame with classification probabilities.
+  \item id - data frame with 2 columns: group with the smallest Mahalanobis
+    distance and its probability.
+  \item P - data frame with probabilities for each group (see Details).
   \item MD2 - data frame with squared Mahalanobis distances.
   \item LD - data frame with linear discriminant scores.
-  \item plot - ggplot2 plot.
+  \item plot - ggplot2 plot. With two groups (one linear discriminant) it is
+    a histogram of LD1, otherwise a plot of LD1 and LD2 with 95\% ellipses.
 }
 }
 \description{
 Classify unknown samples using identification data
+}
+\details{
+Squared Mahalanobis distance to each group is calculated in the space of
+linear discriminants using the covariance matrix of that group. Probability
+P is the upper tail of the chi-square distribution with degrees of freedom
+equal to the number of linear discriminants. It shows how typical the
+sample is for a group; it is not a posterior probability, so probabilities
+of all groups do not sum to 1 and can be low for all groups when the sample
+does not belong to any of them.
+
+When \code{average = TRUE} the averaged sample is compared with covariance
+matrices stored in the classification data. This is appropriate when the
+classification data were calculated from averaged samples (for example
+colony means). If they were calculated from individual specimens, the
+probability of an averaged sample is overestimated.
 }
 \examples{
 xmlPath = system.file("extdata",

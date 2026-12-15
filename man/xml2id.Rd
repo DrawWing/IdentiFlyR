@@ -14,12 +14,13 @@ xml2id(path, data, average = TRUE)
 \item{average}{an optionally Boolean variable indicating if rows are averaged}
 }
 \value{
-list of classification data
+list of id data, as returned by \code{\link{gmLdaData2id}}
 \itemize{
-  \item reference - matrix with reference configuration.
-  \item means - matrix with class means.
-  \item covariances - list of covariance matrices.
-  \item coefficients - matrix with LDA coefficients.
+  \item id - data frame with 2 columns: group and probability.
+  \item P - data frame with probabilities for each group.
+  \item MD2 - data frame with squared Mahalanobis distances.
+  \item LD - data frame with linear discriminant scores.
+  \item plot - ggplot2 plot.
 }
 }
 \description{

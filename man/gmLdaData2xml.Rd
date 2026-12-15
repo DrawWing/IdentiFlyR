@@ -9,7 +9,8 @@ gmLdaData2xml(inData, grVec, file, prototype = "", nPC = NULL, tol = 0.001)
 \arguments{
 \item{inData}{a matrix-like R object, with at least six columns}
 
-\item{grVec}{a vector with grouping variable}
+\item{grVec}{a vector with grouping variable, one value for each row of
+\code{inData}. Group names cannot be reference, means or coefficients.}
 
 \item{file}{a character string with file name}
 

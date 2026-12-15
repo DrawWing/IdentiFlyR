@@ -86,7 +86,8 @@ choosePC = function(sdev, p, N, g, nPC = NULL, tol = 1e-3){
 #' Create XML document with classification data
 #'
 #' @param inData a matrix-like R object, with at least six columns
-#' @param grVec a vector with grouping variable
+#' @param grVec a vector with grouping variable, one value for each row of
+#'   \code{inData}. Group names cannot be reference, means or coefficients.
 #' @param file a character string with file name
 #' @param prototype an optional character string with prototype file name. It is used by IdentiFly to describe landmarks.
 #' @param nPC an optional number of principal components used in linear
@@ -135,8 +136,15 @@ gmLdaData2xml = function(inData, grVec, file, prototype = "",
     stop("Number of columns should be even.")
   if(ncol(inData) < 6)
     stop("Number of columns should be 6 or greater.")
-  # if(length(grVec != nrow(inData)))
-  #   stop("Length of inVector should be equal to number of rows of inData.")
+  if(length(grVec) != nrow(inData))
+    stop("Length of grVec should be equal to number of rows of inData.")
+  if(anyNA(grVec))
+    stop("grVec should not contain missing values.")
+  # use only groups present in data (factor can have unused levels)
+  grVec = droplevels(as.factor(grVec))
+  reserved = c("reference", "means", "coefficients")
+  if(any(levels(grVec) %in% reserved))
+    stop("Group names cannot be: ", paste(reserved, collapse = ", "), ".")
 
   p = ncol(inData)/2
   k = 2
@@ -235,7 +243,10 @@ xml2gmLdaData = function(path){
 
   # extract lda
   ldaXML = xml2::xml_find_first(XML, ".//lda")
-  matrices = xml2::xml_find_all(ldaXML, ".//matrix")
+  # reference, means and coefficients are direct children of lda,
+  # covariance matrices are inside the covariances element
+  matrices = xml2::xml_find_all(ldaXML, "./matrix")
+  covMatrices = xml2::xml_find_all(ldaXML, "./covariances/matrix")
 
   # extract reference
   referenceXML = matrices[xml2::xml_attr(matrices, "id")=="reference"]
@@ -247,10 +258,11 @@ xml2gmLdaData = function(path){
 
   # extract covariances
   rowNames = rownames(meansMat)
-  # create list of empty dataframes
-  covariances = list(rep(matrix(), length(rowNames)))
+  covariances = list()
   for (i in 1:length(rowNames)) {
-    covXML = matrices[xml2::xml_attr(matrices, "id")==rowNames[i]]
+    covXML = covMatrices[xml2::xml_attr(covMatrices, "id")==rowNames[i]]
+    if(length(covXML) != 1)
+      stop("Covariance matrix of group ", rowNames[i], " not found.")
     covMat = xm2matrix(covXML)
     covariances[[i]] = covMat
     names(covariances)[i] = rowNames[i]
@@ -275,12 +287,29 @@ xml2gmLdaData = function(path){
 #'
 #' @return list of id data
 #' \itemize{
-#'   \item id - data frame with 2 columns: group and probability.
-#'   \item P - data frame with classification probabilities.
+#'   \item id - data frame with 2 columns: group with the smallest Mahalanobis
+#'     distance and its probability.
+#'   \item P - data frame with probabilities for each group (see Details).
 #'   \item MD2 - data frame with squared Mahalanobis distances.
 #'   \item LD - data frame with linear discriminant scores.
-#'   \item plot - ggplot2 plot.
+#'   \item plot - ggplot2 plot. With two groups (one linear discriminant) it is
+#'     a histogram of LD1, otherwise a plot of LD1 and LD2 with 95\% ellipses.
 #' }
+#'
+#' @details
+#' Squared Mahalanobis distance to each group is calculated in the space of
+#' linear discriminants using the covariance matrix of that group. Probability
+#' P is the upper tail of the chi-square distribution with degrees of freedom
+#' equal to the number of linear discriminants. It shows how typical the
+#' sample is for a group; it is not a posterior probability, so probabilities
+#' of all groups do not sum to 1 and can be low for all groups when the sample
+#' does not belong to any of them.
+#'
+#' When \code{average = TRUE} the averaged sample is compared with covariance
+#' matrices stored in the classification data. This is appropriate when the
+#' classification data were calculated from averaged samples (for example
+#' colony means). If they were calculated from individual specimens, the
+#' probability of an averaged sample is overestimated.
 #'
 #' @export
 #'
@@ -346,9 +375,13 @@ gmLdaData2id = function(idData, data, average = TRUE){
     # only one linear discriminant (two groups): histogram of LD1
     plot = ldHistogram(meansLD, idData$covariances, LdTab)
   } else {
+    # group colours are named, unknown samples are always black
+    colours = grDevices::rainbow(nrow(meansLD))
+    names(colours) = rownames(meansLD)
     plot = covEllipses(meansLD, idData$covariances) +
-      ggplot2::geom_point(LdTab, mapping=ggplot2::aes(x = LD1, y = LD2, colour = "zzz") ) +
-      ggplot2::scale_color_manual(values = append(grDevices::rainbow(nrow(idData$means)), "black"))
+      ggplot2::geom_point(LdTab, mapping=ggplot2::aes(x = LD1, y = LD2),
+                          colour = "black", inherit.aes = FALSE) +
+      ggplot2::scale_color_manual(values = colours)
   }
 
   return(list("id" = id$id,
@@ -364,25 +397,19 @@ classifyVecLD = function(unknown.LD, means, covariances){
   # squared Mahalanobis distance in k dimensions follows chi-square with k df
   df = ncol(unknown.LD)
   idList = list() # empty list for results
-  maxP = 0
-  maxGroup = ""
   for (i in 1:length(groups)) {
     MD = stats::mahalanobis(unknown.LD, means[i, ], as.matrix(covariances[[i]]))
-    results = c(MD)
     P = stats::pchisq(MD, df=df, lower.tail=FALSE)
-    results = c(results, P)
-    if(P > maxP){
-      maxP = P
-      maxGroup = groups[i]
-    }
-    idList[[i]] = results
+    idList[[i]] = c(MD, P)
   }
-
-  # outSummary = paste("The sample was classified as", maxGroup, "with probability", maxP)
-  outMax = data.frame("group" = maxGroup, "P" = maxP)
-  # outMax = c('group'=maxGroup, 'P' = maxP)
-
   idMat = do.call(rbind, idList)
+
+  # The sample is assigned to the group with the smallest distance, which is
+  # the group with the highest P. Distance is used because P can be 0 for
+  # all groups when the sample is very atypical.
+  best = which.min(idMat[, 1])
+  outMax = data.frame("group" = groups[best], "P" = idMat[best, 2])
+
   colnames(idMat) = c("MD2", "P")
   rownames(idMat) = rownames(means)
 
@@ -419,12 +446,13 @@ classifyMatLD = function(unknown.LD, means, covariances){
 #' @param data a matrix of unknown data to classify
 #' @param average an optionally Boolean variable indicating if rows are averaged
 #'
-#' @return list of classification data
+#' @return list of id data, as returned by \code{\link{gmLdaData2id}}
 #' \itemize{
-#'   \item reference - matrix with reference configuration.
-#'   \item means - matrix with class means.
-#'   \item covariances - list of covariance matrices.
-#'   \item coefficients - matrix with LDA coefficients.
+#'   \item id - data frame with 2 columns: group and probability.
+#'   \item P - data frame with probabilities for each group.
+#'   \item MD2 - data frame with squared Mahalanobis distances.
+#'   \item LD - data frame with linear discriminant scores.
+#'   \item plot - ggplot2 plot.
 #' }
 #'
 #' @export

@@ -54,3 +54,60 @@ test_that("two groups give one LD and a histogram of LD1", {
   expect_equal(idMean$id[1, "group"], "M")
   expect_s3_class(idMean$plot, "ggplot")
 })
+
+linXml = function() {
+  file = tempfile(fileext = ".dw.xml")
+  gmLdaData2xml(lineages[, -1], lineages$lineage, file)
+  file
+}
+
+test_that("very atypical sample is assigned to the nearest group", {
+  idData = xml2gmLdaData(linXml())
+  Y = lineages[1, -1]
+  Y[1, 1:6] = Y[1, 1:6] + 2 # distort the wing far beyond any group
+  id = gmLdaData2id(idData, Y, average = FALSE)
+  expect_equal(id$id$group, colnames(id$MD2)[which.min(id$MD2[1, ])])
+  expect_true(id$id$group %in% rownames(idData$means))
+})
+
+test_that("factor grouping with unused levels works", {
+  d = lineages[lineages$lineage %in% c("A", "M"), ]
+  gf = factor(d$lineage, levels = c("A", "C", "M", "O"))
+  file = tempfile(fileext = ".dw.xml")
+  expect_no_error(gmLdaData2xml(d[, -1], gf, file))
+  expect_equal(rownames(xml2gmLdaData(file)$means), c("A", "M"))
+})
+
+test_that("grouping variable is validated", {
+  X = lineages[, -1]
+  g = lineages$lineage
+  file = tempfile(fileext = ".dw.xml")
+  expect_error(gmLdaData2xml(X, g[-1], file), "Length of grVec")
+  g2 = g; g2[1] = NA
+  expect_error(gmLdaData2xml(X, g2, file), "missing values")
+  g3 = g; g3[g3 == "A"] = "means"
+  expect_error(gmLdaData2xml(X, g3, file), "cannot be")
+})
+
+test_that("reading XML is not confused by a group named like a matrix", {
+  file = linXml()
+  txt = readLines(file)
+  txt = gsub('id="A"', 'id="means"', txt, fixed = TRUE)
+  file2 = tempfile(fileext = ".dw.xml")
+  writeLines(txt, file2)
+  idData = xml2gmLdaData(file2)
+  expect_equal(nrow(idData$means), 4L)
+  expect_equal(names(idData$covariances), rownames(idData$means))
+  expect_equal(dim(idData$covariances[["means"]]), c(3L, 3L))
+})
+
+test_that("unknown samples are black regardless of group names", {
+  d = lineages
+  d$lineage[d$lineage == "O"] = "ż" # sorts after "zzz" in some locales
+  file = tempfile(fileext = ".dw.xml")
+  gmLdaData2xml(d[, -1], d$lineage, file)
+  id = gmLdaData2id(xml2gmLdaData(file), d[1:5, -1], average = FALSE)
+  built = ggplot2::ggplot_build(id$plot)
+  points = built$data[[length(built$data)]]
+  expect_true(all(points$colour == "black"))
+})
