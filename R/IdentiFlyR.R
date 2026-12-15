@@ -50,12 +50,72 @@ matrix2XML = function(inMat, inId, outXML){
   outXML$closeTag() # matrix
 }
 
+# choose number of principal components used in LDA
+#   sdev - standard deviations of principal components
+#   p - number of landmarks
+#   N - number of specimens
+#   g - number of groups
+choosePC = function(sdev, p, N, g, nPC = NULL, tol = 1e-3){
+  maxShape = 2*p - 4 # dimensionality of shape space after GPA
+  maxRank = sum(sdev > tol * sdev[1]) # non-collinear components
+  maxSize = N - g - 1 # pooled within-group covariance must be non-singular
+  maxPC = min(maxShape, maxRank, maxSize)
+
+  if(maxPC < 2)
+    stop("Sample size is too small for LDA: at least ", g + 3,
+         " specimens are needed for ", g, " groups.")
+
+  if(is.null(nPC)){
+    nPC = maxPC
+    if(nPC < maxShape){
+      reason = c()
+      if(maxRank < maxShape) reason = c(reason, "correlated variables")
+      if(maxSize < maxShape) reason = c(reason, "low sample size")
+      message("Using ", nPC, " of ", maxShape, " principal components in LDA",
+              " (", paste(reason, collapse = " and "), ").")
+    }
+  } else {
+    if(length(nPC) != 1 || !is.numeric(nPC) || nPC != round(nPC) || nPC < 2)
+      stop("nPC should be a single integer equal to 2 or greater.")
+    if(nPC > maxPC)
+      stop("nPC should not be greater than ", maxPC, ".")
+  }
+  return(as.integer(nPC))
+}
+
 #' Create XML document with classification data
 #'
 #' @param inData a matrix-like R object, with at least six columns
 #' @param grVec a vector with grouping variable
 #' @param file a character string with file name
 #' @param prototype an optional character string with prototype file name. It is used by IdentiFly to describe landmarks.
+#' @param nPC an optional number of principal components used in linear
+#'   discriminant analysis. By default (\code{NULL}) it is chosen
+#'   automatically: only the most important principal components are used
+#'   when sample size is low or variables are correlated (see Details).
+#' @param tol tolerance used to drop principal components with negligible
+#'   variance. A component is dropped when its standard deviation is smaller
+#'   than \code{tol} times the standard deviation of the first component.
+#'
+#' @details
+#' After Procrustes superimposition the coordinates are highly correlated and
+#' the shape space has \code{2p - 4} dimensions, where \code{p} is the number of
+#' landmarks. Therefore, principal component analysis is performed first and
+#' LDA is calculated from principal component scores. The resulting LDA
+#' coefficients are transformed back to the space of aligned coordinates, so
+#' the XML file has the same format irrespective of the number of components.
+#'
+#' When \code{nPC} is \code{NULL} the number of components is the smallest of:
+#' \itemize{
+#'   \item \code{2p - 4}, the dimensionality of shape space;
+#'   \item number of components with non-negligible variance (see \code{tol}),
+#'     which removes collinear (perfectly correlated) variables;
+#'   \item \code{N - g - 1}, where \code{N} is the number of specimens and
+#'     \code{g} the number of groups, which keeps the pooled within-group
+#'     covariance matrix non-singular when sample size is low.
+#' }
+#' A message is printed when fewer than \code{2p - 4} components are used.
+#' Lower \code{nPC} can be set manually to reduce overfitting in small samples.
 #'
 #' @export
 #'
@@ -67,7 +127,8 @@ matrix2XML = function(inMat, inId, outXML){
 #' idData = xml2gmLdaData("apis-mellifera-lineage.dw.xml")
 #' id = gmLdaData2id(idData, coordinates, average = FALSE)
 #' id$plot
-gmLdaData2xml = function(inData, grVec, file, prototype = ""){
+gmLdaData2xml = function(inData, grVec, file, prototype = "",
+                         nPC = NULL, tol = 1e-3){
 
   # Error detection
   if((ncol(inData) %% 2) != 0)
@@ -113,11 +174,12 @@ gmLdaData2xml = function(inData, grVec, file, prototype = ""){
   colnames(means) = xyNames
   matrix2XML(means, "means", XML)
 
-  PCA <- stats::prcomp(data)
-  data = as.matrix(data) %*% PCA$rotation
-  data <- data[,1:(2*p-4)]
-
   n = length(unique(grVec)) # number of groups
+
+  ## Reduce dimensionality with PCA before LDA
+  PCA <- stats::prcomp(data)
+  nPC = choosePC(PCA$sdev, p, nrow(data), n, nPC, tol)
+  data = as.matrix(data) %*% PCA$rotation[, 1:nPC, drop = FALSE]
   LDA = MASS::lda(data, grVec, prior=rep(1/n, n))
 
   scores = as.matrix(data) %*% LDA$scaling
@@ -132,7 +194,7 @@ gmLdaData2xml = function(inData, grVec, file, prototype = ""){
   XML$closeTag() # covariances
 
   # coefficients = t(LDA$scaling)
-  coefficients = t(PCA$rotation[,1:(2*p-4)] %*% LDA$scaling)
+  coefficients = t(PCA$rotation[, 1:nPC, drop = FALSE] %*% LDA$scaling)
   colnames(coefficients) = xyNames
   matrix2XML(coefficients, "coefficients", XML)
 

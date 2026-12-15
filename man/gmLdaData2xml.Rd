@@ -4,7 +4,7 @@
 \alias{gmLdaData2xml}
 \title{Create XML document with classification data}
 \usage{
-gmLdaData2xml(inData, grVec, file, prototype = "")
+gmLdaData2xml(inData, grVec, file, prototype = "", nPC = NULL, tol = 0.001)
 }
 \arguments{
 \item{inData}{a matrix-like R object, with at least six columns}
@@ -14,9 +14,38 @@ gmLdaData2xml(inData, grVec, file, prototype = "")
 \item{file}{a character string with file name}
 
 \item{prototype}{an optional character string with prototype file name. It is used by IdentiFly to describe landmarks.}
+
+\item{nPC}{an optional number of principal components used in linear
+discriminant analysis. By default (\code{NULL}) it is chosen
+automatically: only the most important principal components are used
+when sample size is low or variables are correlated (see Details).}
+
+\item{tol}{tolerance used to drop principal components with negligible
+variance. A component is dropped when its standard deviation is smaller
+than \code{tol} times the standard deviation of the first component.}
 }
 \description{
 Create XML document with classification data
+}
+\details{
+After Procrustes superimposition the coordinates are highly correlated and
+the shape space has \code{2p - 4} dimensions, where \code{p} is the number of
+landmarks. Therefore, principal component analysis is performed first and
+LDA is calculated from principal component scores. The resulting LDA
+coefficients are transformed back to the space of aligned coordinates, so
+the XML file has the same format irrespective of the number of components.
+
+When \code{nPC} is \code{NULL} the number of components is the smallest of:
+\itemize{
+  \item \code{2p - 4}, the dimensionality of shape space;
+  \item number of components with non-negligible variance (see \code{tol}),
+    which removes collinear (perfectly correlated) variables;
+  \item \code{N - g - 1}, where \code{N} is the number of specimens and
+    \code{g} the number of groups, which keeps the pooled within-group
+    covariance matrix non-singular when sample size is low.
+}
+A message is printed when fewer than \code{2p - 4} components are used.
+Lower \code{nPC} can be set manually to reduce overfitting in small samples.
 }
 \examples{
 data(lineages)
