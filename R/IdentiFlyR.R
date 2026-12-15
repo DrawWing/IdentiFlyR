@@ -361,7 +361,8 @@ gmLdaData2id = function(idData, data, average = TRUE){
 # calculate Mahalnanobis distances for data in one vector
 classifyVecLD = function(unknown.LD, means, covariances){
   groups = rownames(means)
-  df = max(ncol(unknown.LD) - 1, 1) # df = 1 when there is only one LD
+  # squared Mahalanobis distance in k dimensions follows chi-square with k df
+  df = ncol(unknown.LD)
   idList = list() # empty list for results
   maxP = 0
   maxGroup = ""
