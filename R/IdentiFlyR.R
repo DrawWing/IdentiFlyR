@@ -186,7 +186,7 @@ gmLdaData2xml = function(inData, grVec, file, prototype = "",
   scores = as.data.frame(scores)
 
   groups = rownames(means)
-  covariances = lapply(groups, function(x)stats::cov(scores[grVec==x,]))
+  covariances = lapply(groups, function(x)stats::cov(scores[grVec==x, , drop = FALSE]))
   XML$addTag("covariances", close=FALSE)
   for (i in 1:length(groups)) {
     matrix2XML(covariances[[i]], groups[i], XML)
@@ -342,9 +342,14 @@ gmLdaData2id = function(idData, data, average = TRUE){
 
   id = classifyMatLD(LdTab, meansLD, idData$covariances)
 
-  plot = covEllipses(meansLD, idData$covariances) +
-    ggplot2::geom_point(LdTab, mapping=ggplot2::aes(x = LD1, y = LD2, colour = "zzz") ) +
-    ggplot2::scale_color_manual(values = append(grDevices::rainbow(nrow(idData$means)), "black"))
+  if(ncol(meansLD) == 1) {
+    # only one linear discriminant (two groups): histogram of LD1
+    plot = ldHistogram(meansLD, idData$covariances, LdTab)
+  } else {
+    plot = covEllipses(meansLD, idData$covariances) +
+      ggplot2::geom_point(LdTab, mapping=ggplot2::aes(x = LD1, y = LD2, colour = "zzz") ) +
+      ggplot2::scale_color_manual(values = append(grDevices::rainbow(nrow(idData$means)), "black"))
+  }
 
   return(list("id" = id$id,
               "P" = id$P,
@@ -356,7 +361,7 @@ gmLdaData2id = function(idData, data, average = TRUE){
 # calculate Mahalnanobis distances for data in one vector
 classifyVecLD = function(unknown.LD, means, covariances){
   groups = rownames(means)
-  df = ncol(unknown.LD) - 1
+  df = max(ncol(unknown.LD) - 1, 1) # df = 1 when there is only one LD
   idList = list() # empty list for results
   maxP = 0
   maxGroup = ""
@@ -390,7 +395,7 @@ classifyMatLD = function(unknown.LD, means, covariances){
   MDList = list()
   PList = list()
   for (i in 1:nrow(unknown.LD)) {
-    outRow = classifyVecLD(unknown.LD[i,], means, covariances)
+    outRow = classifyVecLD(unknown.LD[i, , drop = FALSE], means, covariances)
     idList[[i]] = outRow$maxGroup
     MDList[[i]] = outRow$classTab[,1]
     PList[[i]] = outRow$classTab[,2]
@@ -435,6 +440,52 @@ xml2id = function(path, data, average = TRUE){
   return(gmLdaData2id(idData, data, average))
 }
 
+
+# Plot histogram of LD1 of unknown samples with normal distributions of groups.
+# Used when there is only one linear discriminant (two groups).
+#   means - matrix with one column of group means of LD1
+#   covariances - list of 1x1 covariance matrices (variances of LD1)
+#   LdTab - data frame with column LD1 of unknown samples
+ldHistogram = function(means, covariances, LdTab){
+  groups = rownames(means)
+  sds = sapply(covariances, function(co) sqrt(as.matrix(co)[1, 1]))
+  mus = means[, 1]
+
+  # normal density curves of groups
+  xMin = min(mus - 4*sds, LdTab$LD1)
+  xMax = max(mus + 4*sds, LdTab$LD1)
+  xSeq = seq(xMin, xMax, length.out = 200)
+  curves = do.call(rbind, lapply(seq_along(groups), function(i)
+    data.frame(LD1 = xSeq,
+               density = stats::dnorm(xSeq, mus[i], sds[i]),
+               group = groups[i])))
+  labels = data.frame(LD1 = mus,
+                      density = stats::dnorm(mus, mus, sds),
+                      group = groups)
+
+  colours = grDevices::rainbow(length(groups))
+  names(colours) = groups
+
+  plot = ggplot2::ggplot(curves, ggplot2::aes(x = LD1, y = density))
+  if(nrow(LdTab) > 1) {
+    plot = plot +
+      ggplot2::geom_histogram(LdTab,
+                              mapping = ggplot2::aes(x = LD1, y = ggplot2::after_stat(density)),
+                              bins = max(5, min(30, ceiling(sqrt(nrow(LdTab))))),
+                              fill = "grey70", colour = "black", inherit.aes = FALSE)
+  } else {
+    # a single (averaged) sample is shown as a vertical line
+    plot = plot +
+      ggplot2::geom_vline(xintercept = LdTab$LD1[1], colour = "black")
+  }
+  plot +
+    ggplot2::geom_line(ggplot2::aes(colour = group)) +
+    ggrepel::geom_label_repel(labels,
+                              mapping = ggplot2::aes(label = group, colour = group),
+                              nudge_y = 0.05 * max(labels$density)) +
+    ggplot2::scale_color_manual(values = colours) +
+    ggplot2::theme(legend.position = "none")
+}
 
 #' Plot ellipses using covariance matrices without access to raw data
 #'

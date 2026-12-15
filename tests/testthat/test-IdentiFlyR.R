@@ -37,3 +37,20 @@ test_that("gmLdaData2xml works with reduced number of components", {
   id = gmLdaData2id(idData, coordinates, average = FALSE)
   expect_gt(mean(id$id[, "group"] == grVec), 0.8)
 })
+
+test_that("two groups give one LD and a histogram of LD1", {
+  d = lineages[lineages$lineage %in% c("A", "M"), ]
+  file = tempfile(fileext = ".dw.xml")
+  gmLdaData2xml(d[, -1], as.character(d$lineage), file)
+  idData = xml2gmLdaData(file)
+  expect_equal(nrow(idData$coefficients), 1L)
+
+  id = gmLdaData2id(idData, d[, -1], average = FALSE)
+  expect_equal(id$id[, "group"], as.character(d$lineage))
+  layers = sapply(id$plot$layers, function(l) class(l$geom)[1])
+  expect_true("GeomBar" %in% layers) # histogram
+
+  idMean = gmLdaData2id(idData, d[d$lineage == "M", -1])
+  expect_equal(idMean$id[1, "group"], "M")
+  expect_s3_class(idMean$plot, "ggplot")
+})
